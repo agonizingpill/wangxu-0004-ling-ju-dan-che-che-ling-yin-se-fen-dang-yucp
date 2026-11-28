@@ -47,4 +47,9 @@ def execute(conn, payload):
                (%(run_id)s,%(serial)s,%(band)s,%(pitch_hz)s,%(sustain_ms)s,%(drop_db)s,%(distance)s)""",
             {"run_id": run["id"], **grade},
         )
+    conn.execute(
+        """INSERT INTO active_grading(production_code,run_id) VALUES (%s,%s)
+           ON CONFLICT (production_code) DO NOTHING""",
+        (payload["production_code"], run["id"]),
+    )
     return {"graded": len(grades), **diagnostics}

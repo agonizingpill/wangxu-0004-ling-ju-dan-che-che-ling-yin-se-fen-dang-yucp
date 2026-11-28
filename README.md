@@ -33,6 +33,25 @@ docker compose exec -T backend python -m scripts.seed_demo
 
 批别和状态枚举见 `backend/migrations/010_bell_workshop.sql` 与 `backend/domain/intake_contracts.py`。盒内角色及状态约束见 `backend/migrations/030_kit_dispatch.sql` 与 `backend/domain/kits.py`。
 
+## 换参考批（新旧档配对投票）
+
+换到新的参考批重跑分档后，旧档号仍须可追溯。系统按下面的规矩决定是否换档：
+
+1. 新分档运行完成后，向 `POST /band-switches` 提交生产批与新运行。同批每枚车铃为自己的（旧档, 新档）配对投一票。
+2. 枚举三档一一对应的六种配法，取总票最高者；最高票并列，或胜出配法里有任何一对零票，则不换档（提案记为 `rejected`，票数仍可查）。
+3. 票决通过后，逐只检查该生产批的**待发盒**（未签发）：任一盒按新档不再满足配盒规矩（异档、基频/延音差、距中心距离、新档缺铃），整批留旧档，提案记为 `blocked`，拦换盒及原因写入记录。
+4. 无拦换时新档与待发盒在同一事务生效：待发盒整体迁到新运行，`active_grading` 指向新运行；已签盒保留原运行，继续按原档查阅。
+5. 换档与装盒、签发共用生产批生效分档行锁，按事务办成的先后串行。`blocked` 提案中断后可用 `POST /band-switches/{id}/activate` 按原候选恢复，拦换解除后才会激活。
+6. 换档生效后，装盒只接受当前生效分档（旧运行装盒返回 409）；已签盒仍查原档。
+
+| 接口 | 用途 |
+|---|---|
+| `POST /band-switches` | 提交换参考批提案（operator/admin） |
+| `POST /band-switches/{id}/activate` | 按原候选恢复/激活被拦换的提案 |
+| `GET /band-switches/{id}` | 查提案、3×3 档票数矩阵与拦换盒 |
+| `GET /bell-batches/{code}/band-switches` | 查某生产批的全部换档提案 |
+| `GET /bell-batches/{code}/active-grading` | 查生产批当前生效分档 |
+
 ## 模型与运行栈
 
 `backend/domain/kmeans_model.py` 对参考数据做 z-score 标准化，再以固定种子 117 运行三簇 K-means。按照簇中心基频由低到高定档。生产铃只用于推断，结果包括到中心的标准化欧氏距离。双位漏测、声压衰减不在 4–34 dB、位置间基频差大于 80 Hz 时无法封批。配盒另限制基频差 180 Hz、延音差 90 ms 和各自距中心 1.25。工作流只用于合成示例。
